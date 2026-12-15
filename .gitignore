@@ -39,3 +39,11 @@ desktop.ini
 Fotos medidas*/
 *.tif
 *.tiff
+
+# Carpetas de fotos de prueba, con las planillas que deja el complemento
+# al probar y los .xml del microscopio (ZEN). No son del proyecto.
+Imagenes de prueba*/
+
+# Material para publicar un release: el .jar con el nombre que lleva en
+# GitHub y el texto de la descripcion. Se arma a mano en cada version.
+para_el_release_*/
