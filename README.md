@@ -11,7 +11,7 @@
 
 <div align="justify">
   
-- Herramienta desarrollada para FIJI/ImageJ que automatiza la cuantificación de la señal de fluorescencia en imágenes de microscopía: segmenta los núcleos marcados con DAPI y mide intensidad y superficie de marca en los canales AF488 y AF594.
+- Herramienta desarrollada para FIJI/ImageJ que automatiza la cuantificación de la señal de fluorescencia en imágenes de microscopía: segmenta los núcleos marcados con DAPI, mide intensidad y superficie de marca en los canales AF488 y AF594, y cuenta cuántos núcleos están marcados en cada uno.
 
 <div align="center">
   
@@ -121,12 +121,157 @@ que se copia a `plugins/` y funciona.
 ImageJ no se empaqueta: la aporta la instalación de FIJI donde se
 instale el complemento.
 
+> ⚠️ Al probar una compilación propia, **reemplazá** el `.jar` que ya está
+> en `plugins/`, no agregues el nuevo al lado. Dos copias del mismo
+> complemento comparten el classpath de FIJI y la máquina virtual carga una
+> sola de las dos clases, sin aviso y sin error.
+
+**Pruebas.** En `pruebas/` hay dos verificaciones. Se corren aparte de
+Maven, contra el mismo ImageJ, y necesitan pantalla porque ImageJ abre
+ventanas.
+
+La primera es del mecanismo del que depende el conteo de núcleos:
+
+```
+javac -cp ruta/a/ij.jar -d pruebas pruebas/PruebaConteo.java
+java  -cp "ruta/a/ij.jar;pruebas" PruebaConteo
+```
+
+Arma una imagen sintética con una cantidad conocida de núcleos, de los
+cuales sólo algunos están marcados, y comprueba que se recuperen todos,
+que las intensidades medidas sean las que se pintaron y que el corte
+automático separe unos de otros. Tiene que decir `BIEN`.
+
+La segunda es de la [selección de núcleos](#-selección-de-núcleos-dapi).
+Usa las clases del propio complemento —no una copia—, así que hace falta
+el `.jar` que deja `mvn clean package` en `target/`:
+
+```
+javac -cp "ruta/a/ij.jar;ruta/al/complemento.jar" -d pruebas pruebas/PruebaSeleccion.java
+java  -cp "ruta/a/ij.jar;ruta/al/complemento.jar;pruebas" org.cme.antigravity.PruebaSeleccion
+```
+
+Dibuja discos de tamaño y posición conocidos, de modo que la respuesta
+correcta sale de cómo se dibujaron y no de lo que el programa devuelve, y
+comprueba que Watershed separe los núcleos que se tocan, que el tamaño se
+entienda en las unidades de la foto, que lo que toca el borde quede aparte,
+que con los valores por defecto salga lo mismo que antes y que la vista
+previa y el análisis cuenten lo mismo. Escribe unos archivos en una carpeta
+temporal del sistema y la borra al terminar. Tiene que decir `BIEN`.
+
 **Sobre el código fuente.** El original se perdió y se recuperó
 descompilando el propio `.jar`; desde entonces se mantiene a mano, y
 las correcciones y comentarios que tiene se escribieron sobre ese
 código recuperado. Por eso algunos nombres de variable son los que
 eligió la herramienta en lugar de los originales. El código publicado
 acá es exactamente el que compila el `.jar` que se distribuye.
+
+---
+
+## 🎯 Selección de núcleos (DAPI)
+
+Antes de analizar, el complemento **muestra la primera foto de DAPI con los
+núcleos que va a contar**, cada uno con un contorno de color, y espera a que
+confirmes que esa es la selección que buscás. Si no lo es, cambiás los
+parámetros y actualizás la vista previa. Recién cuando presionás **OK** se
+aplican, iguales, a todas las fotos de DAPI. Si cancelás, el análisis se
+detiene sin medir nada.
+
+Hace falta porque lo que sale de DAPI no es un dato que se pueda dar por
+bueno sin mirarlo. Depende de tres decisiones, y la respuesta correcta
+cambia de un material a otro:
+
+- **Método de umbral.** Qué nivel de brillo separa el núcleo del fondo. Un
+  umbral demasiado bajo incluye el halo fuera de foco y funde varios núcleos
+  en un solo objeto.
+- **Tamaño mínimo y máximo.** Desde qué tamaño algo es un núcleo: deja afuera
+  los restos y fragmentos, y lo que es demasiado grande para serlo.
+- **Separar núcleos pegados (Watershed).** Si dos núcleos que se tocan son uno
+  o son dos.
+
+La ventana de confirmación dice cuántos núcleos se cuentan, cuántos tocan el
+borde y por eso no se cuentan (se dibujan en rojo), el tamaño mínimo, la
+mediana y el máximo de los que se cuentan, y el umbral que calculó el método.
+La foto queda abierta mientras decidís: se puede hacer zoom y recorrerla.
+**Un solo contorno alrededor de varios núcleos quiere decir que se cuentan
+como uno.**
+
+**Lo que confirmás es lo que se ejecuta.** La vista previa y el análisis usan
+las mismas funciones, no dos copias del mismo código. Y si cambiás un valor y
+presionás OK sin actualizar, el complemento no lo da por bueno: actualiza la
+vista previa con lo que escribiste y te pide que confirmes de nuevo.
+
+**Si no tocás nada, el resultado es el de siempre.** Los valores de partida
+son los que el complemento usaba antes de que hubiera algo que elegir
+(Triangle, tamaño mínimo 10, sin tope, sin Watershed). Dentro de la misma
+sesión de FIJI, la carpeta siguiente parte de los últimos valores que
+confirmaste.
+
+**Unidades.** El tamaño se expresa en la unidad de calibración de la foto,
+al cuadrado: µm² si está calibrada en micras (ver la Guía de Calibración),
+píxeles² si no está calibrada. El rótulo de cada campo de la ventana lo dice.
+
+Los valores confirmados quedan **escritos en la planilla**, en una hoja
+aparte llamada *Parámetros DAPI*, junto con la foto sobre la que se
+confirmaron. La hoja *Resultados* no cambia. Dos conteos de núcleos hechos
+con parámetros distintos no son comparables, y sin esa hoja no habría modo
+de saber con cuáles se hizo cada uno.
+
+Esta selección es también la base del [conteo de núcleos
+marcados](#-conteo-de-núcleos-marcados): los núcleos que se miden en AF488 o
+AF594 son estos mismos objetos.
+
+---
+
+## 🔢 Conteo de núcleos marcados
+
+Además de medir intensidad y superficie de marca, el complemento puede
+**contar cuántos núcleos están marcados** en AF488 o AF594 —BrdU, por
+ejemplo— y dar el porcentaje sobre el total de núcleos de DAPI.
+
+**No se umbraliza el canal de color para contar manchas.** Se reusan los
+núcleos que ya segmentó DAPI y se mide cada uno de ellos en el canal
+marcado, con el fondo ya descontado.
+
+El motivo no es de prolijidad. Lo que se busca es un **porcentaje**, y un
+porcentaje exige que el numerador y el denominador salgan de los mismos
+objetos. Umbralizando el color por separado:
+
+- los núcleos pegados se fusionan distinto que en DAPI;
+- el descarte de los que tocan el borde cae en otro lado;
+- la señal que no es nuclear se cuenta como si lo fuera.
+
+El cociente dejaría de ser un cociente.
+
+### El umbral de positividad
+
+Separar marcados de no marcados es **una decisión**, y el complemento no la
+toma solo. Mide todos los núcleos de la tanda, propone un corte
+automático —Otsu sobre la distribución de intensidades— y lo muestra con
+los números que lo respaldan: cuántos núcleos se midieron, el mínimo, la
+mediana y el máximo, cuántos positivos deja ese corte y cuánto promedian
+los dos grupos. El usuario lo acepta o lo cambia.
+
+> Un corte automático **siempre** parte la distribución en dos, también
+> cuando no hay nada marcado, y el programa no tiene forma de darse cuenta
+> solo. Por eso el valor se muestra antes de aplicarlo, y por eso el
+> complemento avisa cuando los dos grupos promedian valores parecidos.
+
+El umbral es **uno solo para toda la corrida** —uno por imagen flotaría de
+foto en foto y dos campos del mismo animal dejarían de ser comparables— y
+**queda escrito en la planilla**, junto al conteo y al porcentaje. Un
+porcentaje sin el umbral al lado no se puede defender.
+
+### Qué hace falta
+
+El conteo necesita **DAPI** y al menos **un canal de color**. Si falta
+alguno, el complemento lo dice y vuelve al cuadro de configuración.
+
+Si en una carpeta el canal de color no mide lo mismo que el DAPI, esa
+carpeta no se cuenta y queda anotado en el **Log** de FIJI: los núcleos son
+coordenadas de la imagen de DAPI y sobre otra imagen caerían en otro lado.
+La celda de la planilla queda **vacía**, no en cero: un cero diría que se
+contaron y no había ninguno.
 
 ---
 
